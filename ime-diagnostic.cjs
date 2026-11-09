@@ -1,0 +1,3 @@
+const http=require('node:http');
+const html='<!doctype html><html lang="ko"><meta charset="utf-8"><title>한글 키보드 진단</title><style>body{font:24px sans-serif;padding:40px;background:#fffcf5}textarea{font:28px sans-serif;width:90%;height:180px;padding:20px}</style><h1>한글 키보드 진단</h1><p>입력 이벤트나 단축키가 없는 기본 텍스트 박스입니다.</p><textarea aria-label="한글 키보드 진단 입력" placeholder="여기에 한글 입력"></textarea></html>';
+http.createServer((req,res)=>{res.writeHead(200,{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'});res.end(html)}).listen(8877,'127.0.0.1',()=>console.log('IME diagnostic: http://127.0.0.1:8877/'));

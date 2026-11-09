@@ -1,0 +1,31 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+class Element{
+ constructor(cls='',text=''){this.className=cls;this.textContent=text;this.children=[];this.attrs={};this.events={};this.isConnected=true;this.value='';this.classList={add(){},toggle(){},remove(){}};this.clicked=false}
+ append(...items){this.children.push(...items)}replaceChildren(...items){this.children=items}setAttribute(k,v){this.attrs[k]=v}addEventListener(k,v){this.events[k]=v}showModal(){this.open=true}close(){this.open=false}remove(){this.isConnected=false}focus(){}click(){this.clicked=true}
+ querySelector(selector){return this.children.flatMap(child=>[child,child.querySelector?.(selector)]).find(child=>child&&child.className===selector.slice(1))||null}
+}
+const questions=require('./quiz-questions.cjs'),body=new Element(),storage=new Map();let convertCalls=0,gameCalls=0,sentPrompt='',savedBlob,downloaded,cleanup,nextPage;
+const rawGame='<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body>독립 실행 게임</body></html>';
+const scope=vm.createContext({Map,Date,JSON,AbortController,queueMicrotask,crypto:{randomUUID:()=> 'qa-token'},window:{addEventListener(){},removeEventListener(){}},deck:{slides:[{type:'quiz'},{type:'feedback'}]},go:index=>{nextPage=index},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},node:(cls,text)=>new Element(cls,text),document:{body,createElement:tag=>{const el=new Element();if(tag==='a')downloaded=el;return el}},receivePromptRequests:async items=>{convertCalls++;return items.map(item=>({id:item.id,request:item.text+' 조건을 적용해 줘.'}))},Blob:class{constructor(parts,options){this.parts=parts;this.type=options.type}},URL:{createObjectURL(blob){savedBlob=blob;return 'blob:test'},revokeObjectURL(){}},setTimeout:fn=>{cleanup=fn}});
+scope.canVisitPage=()=>true;scope.showClassroomBrake=()=>{};
+vm.runInContext(fs.readFileSync('prompt-dialog.js','utf8')+'\n'+fs.readFileSync('game-generation.js','utf8')+'\n'+fs.readFileSync('quiz-activity.js','utf8'),scope);
+scope.receiveGameHtml=async payload=>{gameCalls++;sentPrompt=payload.prompt;return {html:rawGame,usage:null}};
+scope.slide={id:'game-sentences',questions};scope.state={version:1,answered:10,position:9,mode:'review',sentences:questions.map(q=>q.sentence),prompt:'',gameHtml:'',gameSession:''};
+vm.runInContext('quizStates.set(slide.id,state);var activity=buildQuizActivity(slide)',scope);
+(async()=>{
+ await scope.activity.children.at(-1).children.at(-1).onclick();await Promise.resolve();
+ let dialog=body.children.at(-1);assert.equal(dialog.className,'prompt-dialog');assert.equal(dialog.open,true);assert.equal(scope.activity.children[0].textContent,'문장 10개를 모았어요');assert.equal(convertCalls,0);assert.equal(gameCalls,0);
+ dialog.children[2].value='학생이 수정한 명령문';dialog.children[2].oninput();dialog.children[4].children[0].onclick();assert.equal(dialog.isConnected,false);assert.equal(scope.state.mode,'review');assert.equal(scope.state.sentences[0],questions[0].sentence);
+ await scope.activity.children.at(-1).children.at(-1).onclick();await Promise.resolve();dialog=body.children.at(-1);assert.equal(dialog.children[2].value,'학생이 수정한 명령문');assert.equal(convertCalls,0);
+ dialog.events.cancel({preventDefault(){}});assert.equal(dialog.isConnected,false);assert.equal(gameCalls,0);
+ scope.state.sentences[0]='공룡은 파란색이고 크기는 40픽셀입니다.';
+ await scope.activity.children.at(-1).children.at(-1).onclick();await Promise.resolve();dialog=body.children.at(-1);assert.equal(convertCalls,1);assert.ok(dialog.children[2].value.includes('40픽셀'));assert.equal(gameCalls,0);
+ dialog.children[2].value='최종 확인한 명령문';dialog.children[2].oninput();await dialog.children[4].children.at(-1).onclick();assert.equal(gameCalls,1);assert.equal(sentPrompt,'최종 확인한 명령문');assert.equal(dialog.isConnected,true);assert.equal(dialog.className,'prompt-dialog prompt-game-result');assert.equal(scope.state.mode,'game');assert.equal(body.children.at(-1),dialog);assert.equal(dialog.children[2].children[1].children.at(-1).textContent,'다음 단계');
+ const resultButtons=dialog.children[2].children[1].children;assert.equal(resultButtons[0].textContent,'프롬프트 고치기');assert.equal(resultButtons[1].textContent,'HTML 다운로드');resultButtons[1].onclick();assert.equal(savedBlob.parts[0],'\ufeff');assert.equal(savedBlob.parts[1],rawGame);assert.equal(savedBlob.type,'text/html;charset=utf-8');assert.equal(downloaded.download,'내가_만든_공룡게임.html');assert.equal(downloaded.clicked,true);cleanup();
+ resultButtons[0].onclick();assert.equal(dialog.className,'prompt-dialog');assert.equal(dialog.children[2].value,'최종 확인한 명령문');assert.equal(gameCalls,1);dialog.children[2].value='두 번째 확인한 명령문';dialog.children[2].oninput();await dialog.children[4].children.at(-1).onclick();assert.equal(gameCalls,2);assert.equal(sentPrompt,'두 번째 확인한 명령문');assert.equal(body.children.at(-1),dialog);
+ scope.canVisitPage=()=>false;dialog.children[2].children[1].children.at(-1).onclick();assert.equal(nextPage,undefined);assert.equal(dialog.isConnected,true);assert.ok(dialog.children[2].children[0].textContent.includes('강사가 다음 페이지를 열면'));
+ scope.canVisitPage=()=>true;dialog.children[2].children[1].children.at(-1).onclick();assert.equal(nextPage,1);assert.equal(dialog.isConnected,false);
+ let stopped=0,closed=0;scope.options={value:'예시',onStop:()=>stopped++,onClose:()=>closed++,onApply:()=>{throw Error('busy must not apply')}};
+ const control=vm.runInContext('openPromptDialog(options)',scope);control.update({busy:true,message:'코드 10줄 작성 중…'});control.element.events.cancel({preventDefault(){}});assert.equal(control.element.open,true);await control.apply.onclick();assert.equal(closed,0);control.element.children[4].children[1].onclick();assert.equal(stopped,1);control.update({busy:false});control.element.events.cancel({preventDefault(){}});assert.equal(closed,1);
+ console.log(JSON.stringify({quizKeepsSentenceScreenBehindDialog:true,presetConversionWithoutAi:true,customConvertsOnlyOnClick:true,closingAndEscapeKeepInput:true,editedPromptSurvivesReopen:true,gameOnlyStartsOnConfirm:true,sameDialogThroughGenerationAndResult:true,rawStandaloneHtmlDownloaded:true,nextStageNavigates:true,exactEditedPromptSent:true,busyDialogCannotDismissOrDoubleApply:true,stopAvailable:true,paidCalls:0}));
+})().catch(error=>{console.error(error);process.exitCode=1});

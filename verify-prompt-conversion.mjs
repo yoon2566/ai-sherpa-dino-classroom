@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {createRequire} from 'node:module';
+import {handlePrompt,validatePromptItems} from './prompt-gateway.mjs';
+const require=createRequire(import.meta.url),questions=require('./quiz-questions.cjs');
+const origin='http://127.0.0.1:8876';
+const items=[{id:'1',text:'스페이스바로 2번 점프하고 3번째에는 점프하지 않는다.',context:questions[1].q}];
+const converted=[{id:'1',request:'스페이스바로 2번 점프하고 3번째에는 점프하지 않도록 해 줘.'}];
+const request=(body={mode:'rules',items},headers={})=>new Request(origin+'/api/prompt',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+const upstream=(result=converted,finish='stop')=>Response.json({choices:[{finish_reason:finish,message:{content:JSON.stringify({items:result})}}]});
+let calls=0;
+const options={apiKey:'test-not-real',checkRate:async()=>null,fetchImpl:async(_url,options)=>{calls++;const body=JSON.parse(options.body);assert.equal(body.stream,false);assert.equal(body.model,'anthropic/claude-haiku-5.5');assert.ok(body.messages[0].content.includes('부정과 금지'));assert.deepEqual(JSON.parse(body.messages[1].content),{mode:'rules',items});return upstream()}};
+assert.equal((await handlePrompt(request(undefined,{Origin:'https://other.example'}),options)).status,403);
+assert.equal((await handlePrompt(request(undefined,{'Sec-Fetch-Site':'cross-site'}),options)).status,403);
+assert.equal((await handlePrompt(request({mode:'unknown',items}),options)).status,400);
+assert.equal((await handlePrompt(request({mode:'rules',items:[...items,...items]}),options)).status,400);
+assert.equal((await handlePrompt(request({mode:'rules',items:[{...items[0],text:'x'.repeat(1001)}]}),options)).status,400);
+assert.equal((await handlePrompt(request(),{...options,apiKey:''})).status,503);
+assert.equal((await handlePrompt(request(),{...options,checkRate:async()=>Response.json({error:'busy'},{status:429})})).status,429);
+assert.equal(calls,0);
+assert.deepEqual(await (await handlePrompt(request(),options)).json(),{items:converted});assert.equal(calls,1);
+assert.equal((await handlePrompt(request(),{...options,fetchImpl:async()=>upstream(converted,'length')})).status,502);
+assert.equal((await handlePrompt(request(),{...options,fetchImpl:async()=>upstream([{id:'1',request:'스페이스바로 4번 점프하게 해 줘.'}])})).status,502);
+assert.throws(()=>validatePromptItems([{id:'2',request:'수정해 줘.'}],items));
+assert.throws(()=>validatePromptItems([{id:'1',request:'스페이스바로 2번 점프하고 3번째에는 점프하지 않습니다.'}],items));
+assert.throws(()=>validatePromptItems([],items));
+const eleven=Array.from({length:11},(_,i)=>({id:String(i),text:'게임이 시작되지 않아요.',context:i===10?'자유롭게 쓰기':'게임이 정상적으로 시작되나요?'}));
+const elevenResponse=await handlePrompt(request({mode:'errors',items:eleven}),{...options,fetchImpl:async()=>upstream(eleven.map(item=>({id:item.id,request:'게임이 시작되지 않는 문제를 해결해 줘.'})))});
+assert.equal(elevenResponse.status,200);assert.equal((await elevenResponse.json()).items.length,11);
+assert.equal((await handlePrompt(request({mode:'errors',items:[...eleven,{id:'11',text:'추가',context:'추가'}]}),options)).status,400);
+const scope=vm.createContext({Map,Date,JSON,AbortController,Response,setTimeout,clearTimeout,localStorage:{getItem(){},setItem(){}},fetch:async(url,options)=>{assert.equal(url,'/api/prompt');assert.deepEqual(JSON.parse(options.body),{items,mode:'rules'});return Response.json({items:converted})}});
+vm.runInContext(fs.readFileSync('prompt-conversion.js','utf8')+'\n'+fs.readFileSync('quiz-activity.js','utf8')+'\n'+fs.readFileSync('error-activity.js','utf8'),scope);
+scope.items=items;assert.deepEqual(JSON.parse(JSON.stringify(await vm.runInContext("receivePromptRequests(items,'rules')",scope))),converted);
+scope.questions=questions;scope.sentences=questions.map(q=>q.sentence);scope.calls=0;
+vm.runInContext("receivePromptRequests=async()=>{calls++;throw Error('should not call')}",scope);
+assert.equal(await vm.runInContext('convertQuizPrompt(questions,sentences)',scope),vm.runInContext('makeGamePrompt(questions,sentences)',scope));assert.equal(scope.calls,0);
+scope.sentences[1]=items[0].text;scope.converted=converted;
+vm.runInContext("receivePromptRequests=async(items,mode)=>{calls++;if(mode!=='rules'||items.length!==1||items[0].id!=='1')throw Error('wrong batch');return converted}",scope);
+const prompt=await vm.runInContext('convertQuizPrompt(questions,sentences)',scope);assert.ok(prompt.includes(converted[0].request));assert.ok(prompt.includes(questions[0].request));assert.equal(scope.calls,1);
+scope.slide={questions:require('./error-questions.cjs')};scope.state={selections:{0:2},customEntries:{7:'점수가 10점에서 멈추고 다시 올라가지 않아요'}};
+vm.runInContext("receivePromptRequests=async(items,mode)=>{if(mode!=='errors'||items.length!==1||!items[0].context)throw Error('wrong error batch');return [{id:items[0].id,request:'점수가 10점에서 멈추지 않고 계속 올라가도록 수정해 줘.'}]}",scope);
+const repaired=await vm.runInContext('convertErrorRequests(selectedErrors(slide,state))',scope);assert.ok(repaired[1].request.includes('10점에서 멈추지 않고'));assert.ok(repaired[0].request.includes(scope.slide.questions[0].issues[1].request));assert.equal(scope.state.customEntries[7],'점수가 10점에서 멈추고 다시 올라가지 않아요');
+// Conversion failures and cancellation must never call the game model or replace the current game.
+scope.value={quiz:{id:'game-sentences'},game:{gameHtml:'<html><body>existing</body></html>',gameSession:'keep'},state:scope.state,job:{phase:'idle',onChange(){}},key:'qa'};scope.state.revisions=0;scope.gameCalls=0;
+vm.runInContext("receivePromptRequests=async()=>{throw Error('conversion failed')};receiveGameHtml=async()=>{gameCalls++;return {html:'bad'}}",scope);
+await vm.runInContext('prepareRepairPrompt(slide,value)',scope);assert.equal(scope.gameCalls,0);assert.equal(scope.value.game.gameHtml,'<html><body>existing</body></html>');assert.equal(scope.value.job.phase,'error');assert.equal(scope.state.revisions,0);assert.ok(scope.state.customEntries[7]);
+console.log(JSON.stringify({changedOnlyBatch:true,presetFastPath:true,numberChangesRejected:true,malformedOrTruncatedOutputRejected:true,sameOriginAndRateEnforced:true,customErrorNormalized:true,presetErrorPreserved:true,conversionFailureKeepsDraftAndGame:true,gameCallBlockedOnConversionFailure:true,paidCalls:0}));
+if(process.argv.includes('--live')){
+  const apiKey=process.env.SHERPA_OPENROUTER_KEY;if(!apiKey)throw Error('Missing live test key');
+  const cases=[{mode:'rules',items:[...items,{id:'3',text:'공중에서는 다시 점프하지 않는다. 공룡은 파란색이고 목숨은 3개다.',context:'어떤 게임을 만들까요?'}]},{mode:'errors',items:[{id:'0',text:'시작 버튼을 눌러도 게임이 시작되지 않아요.',context:'게임이 정상적으로 시작되나요?'},{id:'7',text:'점수가 10점에서 멈추고 더 이상 올라가지 않아요.',context:'점수가 정상적으로 올라가나요?'}]}];
+  const results=[];
+  for(const sample of cases){const response=await handlePrompt(request(sample),{apiKey,checkRate:async()=>null});const result=await response.json();if(!response.ok)throw Error(JSON.stringify(result));assert.equal(result.items.length,sample.items.length);results.push({...sample,result:result.items})}
+  fs.writeFileSync('명령문변환_실제AI검증.json',JSON.stringify({testedAt:new Date().toISOString(),results},null,2),'utf8');console.log(JSON.stringify({liveConversion:results,paidCalls:cases.length}));
+}
