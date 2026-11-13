@@ -315,7 +315,7 @@ async function openWork(id,source){
     if(viewerRequest!==controller||!$('viewer').open)return;
     $('work-title').textContent=item.title;$('work-by').textContent=item.author+' · '+date(item.created_at);
     $('viewer-heart').append(heartButton(item,'viewer-heart-button'));void readHearts([id]);
-    const frame=document.createElement('iframe');frame.title=item.title;frame.setAttribute('sandbox','allow-scripts allow-pointer-lock');frame.setAttribute('allow','fullscreen');frame.referrerPolicy='no-referrer';frame.srcdoc=item.html;
+    const frame=document.createElement('iframe');frame.title=item.title;frame.setAttribute('sandbox','allow-scripts allow-pointer-lock');frame.setAttribute('allow','fullscreen');frame.referrerPolicy='no-referrer';frame.srcdoc=canvasFixed(item.html);
     frame.addEventListener('load',()=>{if(frame.isConnected)frame.focus({preventScroll:true})});$('play').replaceChildren(frame);
     $('download').href=apiUrl('/api/board/'+id+'/download');$('download').hidden=false;
   }catch(error){if(viewerRequest===controller&&$('viewer').open)$('play').replaceChildren(element('div','viewer-loading',error.name==='AbortError'?'연결이 지연되고 있어요. 닫은 뒤 다시 열어 주세요.':error.message))}
@@ -334,3 +334,4 @@ $('refresh').addEventListener('click',()=>{if(busy)return;page=0;nextCursor=null
 $('previous').addEventListener('click',()=>loadPage(page-1));$('next').addEventListener('click',()=>{if(!nextCursor||busy)return;cursors[page+1]=nextCursor;loadPage(page+1)});
 $('scope-all').addEventListener('click',()=>chooseScope('all'));$('scope-room').addEventListener('click',()=>chooseScope('room'));
 updateControls();loadPage(0);
+function canvasFixed(html){const fix="<script>(()=>{const fix=()=>{for(const c of document.querySelectorAll('canvas'))if((c.width<=1||c.height<=1)&&c.clientWidth>1&&c.clientHeight>1){dispatchEvent(new Event('resize'));return}};addEventListener('load',()=>{const kick=()=>dispatchEvent(new Event('resize'));requestAnimationFrame(kick);setTimeout(kick,300);for(const t of [100,800,1500,3000])setTimeout(fix,t)});try{new ResizeObserver(fix).observe(document.documentElement)}catch{}})();</script>";if(/<head(?:s[^>]*)?>/i.test(html))return html.replace(/<head(?:s[^>]*)?>/i,tag=>tag+fix);if(/<html(?:s[^>]*)?>/i.test(html))return html.replace(/<html(?:s[^>]*)?>/i,tag=>tag+fix);return fix+html}
