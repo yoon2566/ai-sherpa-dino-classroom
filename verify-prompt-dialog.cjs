@@ -3,6 +3,7 @@ class Element{
  constructor(cls='',text=''){this.className=cls;this.textContent=text;this.children=[];this.attrs={};this.events={};this.isConnected=true;this.value='';this.classList={add(){},toggle(){},remove(){}};this.clicked=false}
  append(...items){this.children.push(...items)}replaceChildren(...items){this.children=items}setAttribute(k,v){this.attrs[k]=v}addEventListener(k,v){this.events[k]=v}showModal(){this.open=true}close(){this.open=false}remove(){this.isConnected=false}focus(){}click(){this.clicked=true}
  querySelector(selector){return this.children.flatMap(child=>[child,child.querySelector?.(selector)]).find(child=>child&&child.className===selector.slice(1))||null}
+ querySelectorAll(selector){return this.children.flatMap(child=>[...(selector==='button'&&typeof child.onclick==='function'?[child]:[]),...child.querySelectorAll(selector)])}
 }
 const questions=require('./quiz-questions.cjs'),body=new Element(),storage=new Map();let convertCalls=0,gameCalls=0,sentPrompt='',savedBlob,downloaded,cleanup,nextPage;
 const rawGame='<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body>독립 실행 게임</body></html>';

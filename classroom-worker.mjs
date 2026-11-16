@@ -5,6 +5,7 @@ import {handleGame} from './ai-gateway.mjs';
 import {TABLET_RULES} from './classroom-tablet-policy.mjs';
 import {handlePrompt} from './prompt-gateway.mjs';
 import {slides} from './classroom-deck.mjs';
+import {handleStudents,studentLessonRedirect} from './classroom-students.mjs';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 async function asset(request,env,pathname){
   const url=new URL(request.url);url.pathname=pathname;
@@ -31,6 +32,7 @@ export default {async fetch(request,env){
       headers.delete('Cookie');headers.delete('Authorization');
       return await env.CLASSROOM_EVENTS.getByName(events[1]).fetch(new Request(request,{headers}));
     }
+    const studentRoute=/^\/api\/classroom\/([0-9]{6})\/students$/.exec(path);if(studentRoute)return await handleStudents(request,env,studentRoute[1]);
     if(path==='/api/classroom/works'||path.startsWith('/api/classroom/works/'))return await handleAllWorkManagement(request,env);
     if(/^\/api\/classroom\/[^/]+\/works(?:\/|$)/.test(path))return await handleClassroomWorkManagement(request,env);
     if(path==='/api/classroom'||path.startsWith('/api/classroom/'))return await handleClassroom(request,env,slides);
@@ -56,7 +58,7 @@ export default {async fetch(request,env){
       if(url.searchParams.has('room'))return Response.redirect(url.origin+'/lesson'+url.search,302);
       return await asset(request,env,'/index.html');
     }
-    if(path==='/lesson')return await asset(request,env,'/lesson.html');
+    if(path==='/lesson')return await studentLessonRedirect(request,env)||await asset(request,env,'/lesson.html');
     if(path==='/board')return await asset(request,env,'/board.html');
     return await withClassroomAliasStorage(request,env,await env.ASSETS.fetch(request));
   }catch(error){console.error(JSON.stringify({event:'classroom-worker-error',type:error.name||'Error'}));return json({error:'연결을 확인한 뒤 다시 시도해 주세요.'},503)}

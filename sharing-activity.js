@@ -48,7 +48,7 @@ function buildSharingActivity(slide,print=false){
         sharedGames.set(html,data.item.id);
         board.href='/board?work='+encodeURIComponent(data.item.id);status.textContent=data.duplicate?'이미 공유된 작품이에요. 게시판 보기에서 확인하세요.':'공유했어요! 게시판 보기에서 내 게임을 확인하세요.';
         closeShare();
-      }catch(error){if(dialog){message.textContent=error.name==='AbortError'?'연결이 지연되고 있어요. 다시 누르면 같은 작품을 중복 등록하지 않고 확인해요.':error.message;title.disabled=cancel.disabled=submit.disabled=false;submit.textContent='게시판에 공유하기'}}
+      }catch(error){if(dialog){message.textContent=error.name==='AbortError'?'연결이 지연되고 있어요. 다시 누르면 같은 작품을 중복 등록하지 않고 확인해요.':error.message;title.disabled=cancel.disabled=submit.disabled=false;submit.textContent='게시판에 공유하기';if(typeof attachClassroomErrorReport==='function')attachClassroomErrorReport(message,'publish')}}
       finally{clearTimeout(timeout);controller=null}
     });
     dialog.showModal();title.focus();

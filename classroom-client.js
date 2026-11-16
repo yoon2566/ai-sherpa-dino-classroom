@@ -36,7 +36,7 @@ function updateClassroomNavigation(){
   banner.hidden=false;banner.textContent=classroom.message||(classroom.connected?(classroom.name+' · 열린 페이지 '+classroom.openPages.length+'/'+deck.slides.length):'수업 연결 중…');
   banner.classList.toggle('is-waiting',!classroom.connected);
   $('classroom-role').textContent=classroom.isTeacher?'선생님':'학생';
-  $('classroom-back').href=classroom.isTeacher?'/classes':'/';$('classroom-back').textContent=classroom.isTeacher?'← 수업 목록':'← 홈으로';
+  $('classroom-back').href=classroom.teacherRequested?'/classes':'/';$('classroom-back').textContent=classroom.teacherRequested?(classroom.isTeacher?'← 수업 목록':'← 다시 로그인'):'← 홈으로';
   $('classroom-code').textContent='코드 '+classroom.room;
   const next=classroomNeighbor(1),previous=classroomNeighbor(-1);
   $('next').disabled=next<0||next>=deck.slides.length;$('previous').disabled=previous<0||previous>=deck.slides.length;
@@ -49,6 +49,11 @@ function updateClassroomNavigation(){
   $('classroom-lock-all').disabled=classroom.busy||!classroom.openPages.length;
   $('classroom-open-all').disabled=classroom.busy||classroom.openPages.length===deck.slides.length;
   const screenButton=$('classroom-screen-lock');if(screenButton){screenButton.disabled=classroom.busy;screenButton.textContent=classroom.screenLocked?'전체 화면 해제':'전체 화면 잠금';screenButton.classList.toggle('is-locked',classroom.screenLocked);screenButton.setAttribute('aria-pressed',String(classroom.screenLocked));$('classroom-screen-status').textContent='현재 페이지는 학생에게 '+(open?'보이며':'숨겨져 있으며')+', 전체 화면은 '+(classroom.screenLocked?'잠겨 있습니다':'해제되어 있습니다')}
+  const waitingPanel=$('classroom-waiting');
+  if(classroom.waiting&&!classroom.unavailable&&typeof document.createElement==='function'){
+    waitingPanel.replaceChildren();const title=document.createElement('strong');title.textContent=(index+1)+'쪽은 잠겨 있어요';const help=document.createElement('span');help.textContent=classroom.openPages.length?'선생님을 기다리거나 열린 페이지를 골라 주세요.':'선생님이 페이지를 열면 이어서 할 수 있어요.';const choices=document.createElement('div');choices.className='open-page-choices';
+    for(const page of classroom.openPages){const b=document.createElement('button');b.type='button';b.textContent=page+'쪽으로 이동';b.onclick=()=>{classroom.waiting=false;go(page-1);updateClassroomNavigation()};choices.append(b)}waitingPanel.append(title,help,choices)
+  }
   $('classroom-waiting').hidden=!classroom.waiting;document.body.classList.toggle('classroom-waiting',classroom.waiting);
   for(const button of [$('next'),$('slide-next'),$('cover-start')])button.title=button.disabled?'선생님이 다음 페이지를 열면 이동할 수 있어요':'';
 }
@@ -73,13 +78,11 @@ function applyClassroomState(data){
   classroom.events=data.events===true;
   classroom.screenLocked=data.screenLocked===true;
   updateClassroomScreenLock();
-  if(classroom.teacherRequested&&!classroom.isTeacher){location.replace('/classes?teach='+classroom.room);return}
-  classroom.waiting=!classroom.isTeacher&&!classroom.openPages.length;
+  if(classroom.teacherRequested&&!classroom.isTeacher){classroom.message='선생님 로그인이 만료됐어요. 입력은 저장돼 있어요. 수업 목록에서 다시 로그인해 주세요.';classroom.waiting=true;updateClassroomNavigation();return}
+  classroom.waiting=!classroom.isTeacher&&!canVisitPage(index);
   if(changed||classroom.message.startsWith('연결')||classroom.message.startsWith('수업'))classroom.message='';
   if(classroom.waiting&&!wasWaiting)suspendClassroomSlide();
-  if(!classroom.isTeacher&&!classroom.waiting&&(wasWaiting||!canVisitPage(index))){
-    const prior=classroom.openPages.filter(page=>page<=index+1).at(-1)||classroom.openPages[0];index=prior-1;render();
-  }
+  if(!classroom.isTeacher&&!classroom.waiting&&wasWaiting)render();
   updateClassroomNavigation();
 }
 async function changeClassroomPages(change){
@@ -95,6 +98,16 @@ function lockAllClassroomPages(){if(classroom.openPages.length)return changeClas
 function openAllClassroomPages(){if(classroom.openPages.length<deck.slides.length)return changeClassroomPages({maxPage:deck.slides.length})}
 async function connectClassroom(){
   if(!classroom.room)return;
+  $('classroom-back').onclick=event=>{
+    if(classroom.isTeacher||classroom.teacherRequested)return;
+    event.preventDefault();
+    const dialog=document.createElement('dialog');dialog.className='lesson-leave-dialog';dialog.setAttribute('aria-label','수업 나가기 확인');
+    const text=document.createElement('p');text.textContent='홈으로 나갈까요? 저장된 게임과 보던 페이지는 다시 입장하면 이어서 할 수 있어요.';
+    if(typeof lessonSaveFailures!=='undefined'&&lessonSaveFailures.size)text.textContent='이 컴퓨터에 저장되지 않은 내용이 있어요. 게시판에 올리거나 HTML을 내려받은 뒤 나가 주세요.';
+    const stay=document.createElement('button');stay.type='button';stay.textContent='계속 수업하기';stay.onclick=()=>dialog.close();
+    const leave=document.createElement('button');leave.type='button';leave.textContent='홈으로 나가기';leave.onclick=()=>{location.href='/'};
+    dialog.append(text,stay,leave);dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();stay.focus();
+  };
   $('classroom-page-lock').onclick=toggleClassroomPage;
   $('classroom-lock-all').onclick=lockAllClassroomPages;
   $('classroom-open-all').onclick=openAllClassroomPages;

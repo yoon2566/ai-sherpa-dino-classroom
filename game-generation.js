@@ -12,6 +12,11 @@ function gameCodeLineCount(text){
   code=code.trim();return code?code.split(/\r\n|\r|\n/).length:0;
 }
 async function receiveGameHtml(payload,signal,onProgress=()=>{}){
+  const controller=new AbortController(),abort=()=>controller.abort(signal?.reason),timeout=setTimeout(()=>controller.abort(new Error('게임 만들기 시간이 초과됐어요. 이전 게임은 그대로예요. 다시 시도해 주세요.')),120000);
+  signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
+  try{return await receiveGameHtmlStream(payload,controller.signal,onProgress)}catch(error){if(controller.signal.aborted&&!signal?.aborted)throw controller.signal.reason;throw error}finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort)}
+}
+async function receiveGameHtmlStream(payload,signal,onProgress=()=>{}){
     let raw='',finish='',done=false,lastNotify=0,usage=null;
     let response;try{response=await fetch('/api/game',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal})}catch(error){
       if(signal?.aborted)throw error;
@@ -44,7 +49,7 @@ async function requestGeneratedGame(slide,state){
   try{
     const {html,usage}=await receiveGameHtml({prompt:state.prompt},job.controller.signal,(length,lines)=>{job.received=length;job.receivedLines=lines;job.message=lines?'코드 '+lines.toLocaleString()+'줄 작성 중…':'코드 0줄 · AI 응답을 기다리고 있어요…';notify()});job.usage=usage;
     if(state.gameHtml!==originalHtml||state.gameSession!==originalSession)throw Error('게임이 바뀌어 이전 생성 결과를 적용하지 않았어요. 다시 확인해 주세요.');
-    job.html=html;state.gameHtml=html;state.gameSession=nextSession;job.phase='ready';job.message='완성된 게임을 직접 해 보세요.';job.elapsedMs=Date.now()-job.started;saveQuiz(slide,state);
+    if(originalHtml)state.previousGameHtml=originalHtml;job.html=html;state.gameHtml=html;state.gameSession=nextSession;job.phase='ready';job.message='완성된 게임을 직접 해 보세요.';job.elapsedMs=Date.now()-job.started;saveQuiz(slide,state);
   }catch(error){job.phase=job.controller?.signal.aborted?'stopped':'error';job.message=job.phase==='stopped'?'생성을 중지했어요. 프롬프트를 고치거나 다시 만들 수 있어요.':error.message||'연결을 확인하고 다시 시도해 주세요.'}
   finally{job.controller=null;notify()}
 }

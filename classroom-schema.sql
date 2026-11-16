@@ -4,6 +4,8 @@ CREATE TABLE IF NOT EXISTS classrooms (
   created_at INTEGER NOT NULL,
   open_mask INTEGER NOT NULL DEFAULT 1,
   screen_locked INTEGER NOT NULL DEFAULT 0 CHECK (screen_locked IN (0,1)),
+  screen_lock_at INTEGER,
+  student_numbers INTEGER NOT NULL DEFAULT 0,
   revision INTEGER NOT NULL DEFAULT 1,
   board_visibility TEXT NOT NULL DEFAULT 'public' CHECK (board_visibility IN ('class','public')),
   deleted_at INTEGER
@@ -60,3 +62,6 @@ CREATE TABLE IF NOT EXISTS board_work_hearts (
   client_hash TEXT NOT NULL,
   PRIMARY KEY (work_id,client_hash)
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS classroom_students (room_code TEXT NOT NULL,student_number INTEGER NOT NULL CHECK(student_number BETWEEN 1 AND 25),token_hash TEXT NOT NULL,assignment_id TEXT NOT NULL,created_at INTEGER NOT NULL,browser_hash TEXT,PRIMARY KEY(room_code,student_number),UNIQUE(room_code,token_hash));
+CREATE UNIQUE INDEX IF NOT EXISTS classroom_students_one_browser ON classroom_students(room_code,browser_hash) WHERE browser_hash IS NOT NULL;

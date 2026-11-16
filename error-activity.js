@@ -126,7 +126,7 @@ async function repairCurrentGame(slide,context){
         if(attempt===0){payload={prompt:runtimeRepairPrompt(prompt,runtimeError),baseHtml:result.html};continue}
         throw Error('잘 안 됐어요. 다른 말로 다시 해봐요.');
       }
-      game.gameHtml=result.html;saveQuiz(quiz,game);state.revisions++;state.completed=false;saveFeedback(context);
+      game.previousGameHtml=original;game.gameHtml=result.html;saveQuiz(quiz,game);state.revisions++;state.completed=false;saveFeedback(context);
       const generation=generatedGame(quiz,game);generation.html=result.html;generation.phase='ready';generation.message='수정된 게임을 직접 해 보세요.';generation.onChange?.();
       job.message=design?copy.done+' 팝업에서 게임을 해 보세요.':'수정했어요. 팝업에서 게임을 해 보세요.';job.phase='idle';job.resultPending=true;break;
     }
@@ -143,7 +143,7 @@ function buildErrorActivity(slide,print=false){
   if(print){root.classList.add('quiz-print');slide.questions.forEach((q,i)=>root.append(node('',(i+1)+'. '+q.q)));return root}
   const context=feedbackContext(slide);
   if(!context){root.append(node('error-empty',design?'6쪽에서 게임을 만든 뒤 디자인을 바꿔 보세요.':'6쪽에서 만든 게임의 오류를 여기서 고칠 수 있어요.'),quizButton('6쪽에서 게임 만들기',()=>go(deck.slides.findIndex(s=>s.id==='game-sentences')),true));return root}
-  const {game,state,job}=context;state.customEntries??={};
+  const {quiz,game,state,job}=context;state.customEntries??={};
   const speech=design?null:createFeedbackSpeech(root,()=>update());
   const instruction=node('error-instruction',design?copy.instruction:'고칠 부분을 고르거나 말로 입력해 주세요. 입력한 글은 확인하고 수정할 수 있어요.');root.append(instruction);
   const list=node('error-list');list.tabIndex=0;list.setAttribute('aria-label',design?copy.subject+' 디자인 선택':'게임 오류 점검 질문 목록');
@@ -177,7 +177,7 @@ function buildErrorActivity(slide,print=false){
   }
   function openPopup(previewOnly=false){
     if(job.phase==='loading'||!game.gameHtml)return;showPrompt();if(!promptDialog)return;
-    promptDialog.showGame({html:previewOnly?game.gameHtml:job.previewHtml||game.gameHtml,title:previewOnly?'내 게임 보기':design?copy.popup:'수정된 게임 해보기',previewOnly,monitor:previewOnly?null:job.previewCheck,hintText:job.resultHint,onNext:nextStage,onEdit:()=>{job.view='prompt';job.promptBaseHtml=game.gameHtml;job.promptGameSession=game.gameSession;job.message='';update()}});
+    promptDialog.showGame({html:previewOnly?game.gameHtml:job.previewHtml||game.gameHtml,title:previewOnly?'내 게임 보기':design?copy.popup:'수정된 게임 해보기',previewOnly,monitor:previewOnly?null:job.previewCheck,hintText:job.resultHint,onNext:nextStage,onHistory:typeof openSavedGameHistory==='function'?()=>openSavedGameHistory(html=>{game.previousGameHtml=game.gameHtml;game.gameHtml=html;game.gameSession=Date.now().toString(36);saveQuiz(quiz,game);generatedGame(quiz,game).html=html;job.promptBaseHtml='';job.previewHtml=html;job.resultHint='저장본을 복원했어요.';closePrompt();openPopup(true)}):null,onRestore:game.previousGameHtml?()=>{const previous=game.previousGameHtml;game.previousGameHtml=game.gameHtml;game.gameHtml=previous;game.gameSession=Date.now().toString(36);saveQuiz(quiz,game);const generation=generatedGame(quiz,game);generation.html=previous;job.promptBaseHtml='';job.previewHtml=previous;job.resultHint='수정 전 게임으로 되돌렸어요.';closePrompt();openPopup(true)}:null,onEdit:()=>{job.view='prompt';job.promptBaseHtml=game.gameHtml;job.promptGameSession=game.gameSession;job.message='';update()}});
   }
   function update(){
     const busy=job.phase==='loading'||job.phase==='checking',total=selectedErrors(slide,state).length;count.textContent=busy?(job.converting?'프롬프트로 바꾸고 있어요':design?'AI가 게임을 바꾸고 있어요':'AI가 게임을 수정하고 있어요'):design?(total?copy.subject+' 선택 완료':copy.choose||copy.subject+'을 골라 주세요'):'선택한 오류 '+total+'개';message.textContent=busy?(job.autoRepair?'오류를 고치는 중…':job.phase==='checking'?'게임을 해 보고 결과를 확인해 주세요.':job.converting?'선택과 입력을 프롬프트로 정리하고 있어요…':job.receivedLines?'코드 '+job.receivedLines.toLocaleString()+'줄 작성 중…':'코드 0줄 · AI 응답을 기다리고 있어요…'):job.message||(state.completed?(design?copy.done:'오류 수정을 마쳤어요.'):(design?'원하는 내용을 직접 적어도 돼요.':'해당하는 항목만 선택해 주세요.'));message.classList.toggle('is-streaming',busy);message.title=message.textContent;
@@ -185,7 +185,7 @@ function buildErrorActivity(slide,print=false){
     viewGame.disabled=busy;noProblems.disabled=busy||total>0||!!speech?.listening;submit.disabled=busy||total===0||!!speech?.listening;submit.textContent=busy?(job.converting?'프롬프트로 바꾸는 중…':design?'적용 중…':'게임 만드는 중…'):'프롬프트로 바꾸기';stop.textContent=job.converting?'변환 중지':'수정 중지';stop.hidden=!busy;list.setAttribute('aria-busy',String(busy));
     groups.forEach(({buttons,input},i)=>{buttons.forEach((button,option)=>{button.disabled=busy;button.setAttribute('aria-pressed',String(state.selections[i]===option+1))});if(input.disabled!==busy)input.disabled=busy;input.classList.toggle('has-text',!!state.customEntries[i]?.trim())});
     if(job.resultPending&&root.isConnected){job.resultPending=false;job.view='result';openPopup()}
-    else if(job.view==='prompt'&&root.isConnected){showPrompt();promptDialog?.showPrompt();promptDialog?.update({value:state.prompt||'',busy,busyLabel:job.autoRepair?'오류를 고치는 중…':undefined,message:busy?(job.autoRepair?'오류를 고치는 중…':job.receivedLines?'코드 '+job.receivedLines.toLocaleString()+'줄 작성 중…':'코드 0줄 · AI 응답을 기다리고 있어요…'):job.message})}
+    else if(job.view==='prompt'&&root.isConnected){showPrompt();promptDialog?.showPrompt();promptDialog?.update({value:state.prompt||'',busy,busyLabel:job.autoRepair?'오류를 고치는 중…':undefined,message:busy?(job.autoRepair?'오류를 고치는 중…':job.receivedLines?'코드 '+job.receivedLines.toLocaleString()+'줄 작성 중…':'코드 0줄 · AI 응답을 기다리고 있어요…'):job.message});if(job.phase==='error'&&typeof attachClassroomErrorReport==='function')attachClassroomErrorReport(promptDialog.status,'generate')}
   }
   const onChange=()=>{if(root.isConnected)update()};job.onChange=onChange;
   root.dispose=()=>{job.controller?.abort();speech?.dispose();closePrompt();job.view='select';if(job.onChange===onChange)job.onChange=null};

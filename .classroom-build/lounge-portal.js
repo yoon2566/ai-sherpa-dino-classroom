@@ -16,13 +16,20 @@ async function submit(form,errorId,action){
   if(form.dataset.busy==='true')return;const dialog=form.closest('dialog');form.dataset.busy='true';if(dialog)dialog.dataset.busy='true';const buttons=form.querySelectorAll('button');buttons.forEach(button=>button.disabled=true);$(errorId).textContent='';
   try{await action()}catch(error){if(isClasses&&error.status===401){requireTeacher();return}$(errorId).textContent=error.message}finally{form.dataset.busy='false';if(dialog)dialog.dataset.busy='false';buttons.forEach(button=>button.disabled=false)}
 }
-function teacherEntry(room){location.href='/lesson?room='+room.code+'&role=teacher'}
+async function teacherEntry(room){try{location.href='/lesson?room='+room.code+'&role=teacher'}catch(error){listError(error)}}
 function showDelete(room){deleteTarget=room;$('delete-class-name').textContent=room.name;showDialog('delete-dialog');$('delete-cancel').focus()}
-function renderRooms(added=rooms,append=false){
-  const grid=$('class-grid');if(!append)grid.replaceChildren();
+const normalizeSearch=value=>String(value).replace(/\s/g,'').toLowerCase();
+function searchRooms(){ $('class-search-clear').hidden=!$('class-search').value;renderRooms();if(!roomsLoading&&nextCursor&&normalizeSearch($('class-search').value))loadRooms(true).catch(listError); }
+$('class-search').addEventListener('input',searchRooms);
+$('class-search-clear').onclick=()=>{$('class-search').value='';searchRooms();$('class-search').focus()};
+function renderRooms(){
+  const grid=$('class-grid');grid.replaceChildren();
+  const query=normalizeSearch($('class-search').value),visible=rooms.filter(room=>!query||normalizeSearch(room.name).includes(query)||normalizeSearch(room.code).includes(query));
+  message(query?'검색 결과 '+visible.length+'개'+(nextCursor?' · 이전 수업도 찾는 중이에요.':''):'수업 '+visible.length+'개를 표시하고 있어요.');
+  if(query&&!visible.length){const empty=document.createElement('p');empty.className='search-empty';empty.setAttribute('role','status');empty.textContent='찾는 수업이 없어요';grid.append(empty);return}
   if(!rooms.length){const empty=document.createElement('div');empty.className='empty-card';empty.textContent='오른쪽 아래에서 수업을 만들어 주세요.';grid.append(empty);return}
   const fragment=document.createDocumentFragment();
-  added.forEach(room=>{
+  visible.forEach(room=>{
     const card=$('class-card-template').content.firstElementChild.cloneNode(true);card.dataset.code=room.code;card.classList.toggle('is-new',room.code===createdCode);card.querySelector('.class-name').textContent=room.name;card.querySelector('.card-code strong').textContent=room.code;
     card.querySelector('.card-board-visibility').textContent='게시판 · '+(room.boardVisibility==='class'?'우리 반만':'모두와 공유');
     const time=card.querySelector('time');time.dateTime=new Date(room.createdAt).toISOString();time.textContent=roomDateFormat.format(room.createdAt);
@@ -40,7 +47,8 @@ async function loadRooms(append=false){
     if(ticket!==roomsRequest)return;
     const known=new Set(append?rooms.map(room=>room.code):[]),added=data.rooms.filter(room=>!known.has(room.code));
     rooms=append?[...rooms,...added]:added;authenticated=data.authenticated;nextCursor=data.nextCursor||null;
-    renderRooms(added,append);$('classes-more').hidden=!nextCursor;message('수업 '+rooms.length+'개를 표시하고 있어요.');
+    renderRooms();$('classes-more').hidden=!nextCursor;
+    if(normalizeSearch($('class-search').value)&&nextCursor){roomsLoading=false;await loadRooms(true)}
   }finally{
     if(ticket===roomsRequest){roomsLoading=false;$('classes-more').disabled=false;$('class-grid').setAttribute('aria-busy','false')}
   }
@@ -102,7 +110,7 @@ $('teacher-form').onsubmit=event=>{event.preventDefault();submit(event.currentTa
 function updateBoardVisibilityHint(){const own=$('create-form').elements.boardVisibility.value==='class';$('board-visibility-hint').textContent=own?'우리 반 학생들의 작품만 함께 볼 수 있어요.':'다른 반과 작품을 나누고, 우리 반 작품만 골라 볼 수도 있어요.'}
 for(const option of document.querySelectorAll('input[name="boardVisibility"]'))option.addEventListener('change',updateBoardVisibilityHint);
 $('create-open').onclick=()=>{$('class-name').value='공룡게임 수업';$('board-visibility-class').checked=true;updateBoardVisibilityHint();showDialog('create-dialog');$('class-name').focus();$('class-name').select()};
-$('create-form').onsubmit=event=>{event.preventDefault();submit(event.currentTarget,'create-error',async()=>{const room=await post('/api/classroom',{name:$('class-name').value.trim(),boardVisibility:$('create-form').elements.boardVisibility.value});createdCode=room.code;await loadRooms();$('create-dialog').close();message('수업을 만들었어요.');$('class-grid').querySelector('[data-code="'+room.code+'"]')?.focus({preventScroll:true})})};
+$('create-form').onsubmit=event=>{event.preventDefault();submit(event.currentTarget,'create-error',async()=>{const room=await post('/api/classroom',{name:$('class-name').value.trim(),boardVisibility:$('create-form').elements.boardVisibility.value});createdCode=room.code;$('class-search').value='';$('class-search-clear').hidden=true;await loadRooms();$('create-dialog').close();message('수업을 만들었어요.');$('class-grid').querySelector('[data-code="'+room.code+'"]')?.focus({preventScroll:true})})};
 $('delete-cancel').onclick=()=>$('delete-dialog').close();
 $('delete-form').onsubmit=event=>{event.preventDefault();submit(event.currentTarget,'delete-error',async()=>{if(!deleteTarget)return;await request('/api/classroom/'+deleteTarget.code,{method:'DELETE'});await loadRooms();$('delete-dialog').close();deleteTarget=null;message('수업을 삭제했어요.')})};
 (async()=>{
@@ -114,6 +122,7 @@ $('delete-form').onsubmit=event=>{event.preventDefault();submit(event.currentTar
     }else{
       const config=await request('/api/classroom/config');authenticated=config.authenticated;
       if(params.get('teacher')==='1')openTeacher();
+      const joining=params.get('join');if(/^[0-9]{6}$/.test(joining||'')){joinCode.value=joining;await request('/api/classroom/'+joining);location.href='/lesson?room='+joining}
     }
   }catch(error){if(isClasses&&error.status===401)requireTeacher();else if(isClasses)message(error.message,true);else $('join-error').textContent=error.message}
 })();

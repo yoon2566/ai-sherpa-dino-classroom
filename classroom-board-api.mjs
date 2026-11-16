@@ -36,7 +36,7 @@ async function owns(work,input){
   for(let i=0;i<actual.length;i++)difference|=actual.charCodeAt(i)^(expected.charCodeAt(i)||0);
   if(difference)fail(403,'이 작품을 처음 게시한 화면에서 수정해 주세요.');
 }
-function live(work){if(work.deleted_at!==null&&work.deleted_at!==undefined)fail(410,'삭제된 작품은 다시 게시할 수 없어요. 선생님께 알려 주세요.','WORK_DELETED')}
+function live(work){if(work.deleted_at!==null&&work.deleted_at!==undefined)fail(410,'선생님이 작품을 내렸어요. 다시 올릴 수 있어요.','WORK_DELETED')}
 function conflict(work){fail(409,'작품이 다른 화면에서 변경됐어요. 최신 제목을 확인한 뒤 다시 저장해 주세요.','WORK_CONFLICT',itemOf(work))}
 async function roomOf(env,code){
   if(!/^[0-9]{6}$/.test(code||''))fail(400,'숫자 6자리 수업 코드를 확인해 주세요.');if(!env.CLASSROOM_DB)fail(503,'수업 게시판 연결을 확인해 주세요.');
@@ -47,19 +47,28 @@ const isPublic=room=>room.board_visibility!=='class';
 const ownerOf=(env,code,hash)=>env.CLASSROOM_DB.prepare('SELECT work_id FROM classroom_board_owners WHERE room_code=?1 AND owner_hash=?2').bind(code,hash).first();
 const sessionRequired=()=>fail(428,'수업 화면을 새로고침한 뒤 다시 저장해 주세요.','BOARD_SESSION_REQUIRED');
 function boardCookie(request,code){
+  const student=(request.headers.get('Cookie')||'').split(';').map(part=>part.trim()).find(part=>part.startsWith('dino_student_'+code+'='))?.split('=')[1];
+  if(/^[a-f0-9]{64}$/.test(student||''))return student;
   const name='classroom_board_'+code,values=(request.headers.get('Cookie')||'').split(';').map(part=>part.trim()).filter(part=>part.startsWith(name+'=')).map(part=>part.slice(name.length+1));
   return values.length===1&&/^[a-f0-9]{64}$/.test(values[0])?values[0]:null;
 }
 async function browserOwner(request,code){const token=boardCookie(request,code);if(!token)sessionRequired();return digest(token)}
 async function boundWork(env,code,hash,id){
   const owner=await ownerOf(env,code,hash);if(!owner)return null;
-  const work=await workOf(env,code,owner.work_id);if(work)live(work);
+  const work=await workOf(env,code,owner.work_id);if(work&&work.deleted_at!=null){
+    await env.CLASSROOM_DB.prepare('DELETE FROM classroom_board_owners WHERE room_code=?1 AND owner_hash=?2 AND work_id=?3 AND EXISTS (SELECT 1 FROM classroom_works WHERE id=?3 AND room_code=?1 AND deleted_at IS NOT NULL)').bind(code,hash,work.id).run();
+    return boundWork(env,code,hash,id);
+  }
   if(id&&owner.work_id!==id||!work&&!id)fail(403,'이미 게시한 작품만 수정할 수 있어요. 처음 게시한 화면에서 저장해 주세요.','ALREADY_POSTED');
   return work;
 }
 async function adoptWork(env,code,hash,work){
+  live(work);
   await env.CLASSROOM_DB.prepare('INSERT OR IGNORE INTO classroom_board_owners (room_code,owner_hash,work_id,created_at) VALUES (?1,?2,?3,?4)').bind(code,hash,work.id,Date.now()).run();
-  return boundWork(env,code,hash,work.id);
+  const adopted=await boundWork(env,code,hash,work.id);if(adopted)return adopted;
+  // Deletion can race ownership recovery; report the canonical state safely.
+  const latest=await workOf(env,code,work.id);if(!latest)fail(404,'작품을 찾을 수 없어요.');
+  live(latest);conflict(latest);
 }
 async function boardSession(request,env,room,url){
   let cookie;
@@ -73,8 +82,6 @@ async function boardSession(request,env,room,url){
     const hash=await digest(token);let work=await boundWork(env,room.code,hash,adopting?input.workId:null);
     if(adopting){
       const existing=work||await workOf(env,room.code,input.workId);if(!existing)fail(404,'작품을 찾을 수 없어요.');await owns(existing,input);
-      // Keep the ownership record even for a deleted work. Deletion never frees
-      // this browser's posting slot, including adoption from an older client.
       work=work||await adoptWork(env,room.code,hash,existing);live(work);
     }
     return json({registered:!!work,...(work?{item:itemOf(work)}:{})},200,cookie?{'Set-Cookie':cookie}:{});

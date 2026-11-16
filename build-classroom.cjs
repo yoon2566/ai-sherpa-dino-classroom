@@ -8,12 +8,15 @@ function replaceControlAnchor(from,to){
   if(source.split(from).length!==2)throw Error('Classroom control anchor missing: '+from);
   source=source.replace(from,()=>to);
 }
+// 덱과 게임을 복원하기 전에 예전 수업 자료를 정리하며, 샘플 모드는 제외한다.
+const storageCleanupAnchor='const $=id=>document.getElementById(id),embedded=';
+replaceControlAnchor(storageCleanupAnchor,fs.readFileSync(path.join(__dirname,'classroom-storage-cleanup.js'),'utf8')+"\ntry{if(location.pathname!=='/feedback-test'){startClassroomStorageLease(localStorage,new URLSearchParams(location.search).get('room')||'');runClassroomStorageCleanup(localStorage,new URLSearchParams(location.search).get('room')||'',Date.now())}}catch{}\n"+storageCleanupAnchor);
 // Add the classroom-only QR without changing the shared shell or server.
 const classroomQrCodeButton='<button id="classroom-code" type="button" title="참여 코드 복사"></button>';
-replaceControlAnchor(classroomQrCodeButton,'<span class="classroom-qr-code-group"><button id="classroom-qr-open" type="button" aria-haspopup="dialog" aria-controls="classroom-qr-dialog" aria-expanded="false" hidden>QR 크게 보기</button>'+classroomQrCodeButton+'</span>');
+replaceControlAnchor(classroomQrCodeButton,'<span class="classroom-qr-code-group"><button id="classroom-survey-qr-open" class="classroom-header-action" type="button" aria-haspopup="dialog" aria-controls="classroom-qr-dialog" aria-expanded="false" hidden>만족도 QR</button><button id="classroom-qr-open" class="classroom-header-action" type="button" aria-haspopup="dialog" aria-controls="classroom-qr-dialog" aria-expanded="false" hidden>입장 QR</button>'+classroomQrCodeButton+'</span>');
 replaceControlAnchor('</header>','</header>\n'+fs.readFileSync(path.join(__dirname,'classroom-qr.html'),'utf8'));
 replaceControlAnchor('</style>',fs.readFileSync(path.join(__dirname,'classroom-qr.css'),'utf8')+'\n</style>');
-replaceControlAnchor('const labels=',fs.readFileSync(path.join(__dirname,'classroom-qr.js'),'utf8')+'\nconst labels=');
+replaceControlAnchor('const labels=',fs.readFileSync(path.join(__dirname,'classroom-qr.js'),'utf8')+'\n'+fs.readFileSync(path.join(__dirname,'classroom-error-report.js'),'utf8')+'\nconst labels=');
 replaceControlAnchor('function updateClassroomNavigation(){','function updateClassroomNavigation(){\n  classroomQr.update();');
 // The screen lock is specific to Dino 2; the shared shell remains reusable.
 replaceControlAnchor('<body>',`<body><dialog id="classroom-screen-overlay" class="classroom-screen-overlay" role="alertdialog" aria-label="화면 잠금" tabindex="-1"><svg width="120" height="120" viewBox="0 0 120 120" fill="none" aria-hidden="true"><rect x="23" y="52" width="74" height="55" rx="8" stroke="#ffffff" stroke-width="8"/><path d="M39 52V36a21 21 0 0 1 42 0v16" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/><path d="M60 74v12" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/></svg><strong>선생님을 봐 주세요</strong></dialog><script>if(new URLSearchParams(location.search).has('room')&&new URLSearchParams(location.search).get('role')!=='teacher'){const cover=document.getElementById('classroom-screen-overlay');cover.showModal();cover.classList.add('is-visible');cover.focus({preventScroll:true})}</script>`);
@@ -56,6 +59,10 @@ replaceControlAnchor('</style>',`
 .feedback .error-question{font-size:27px;margin-bottom:11px}
 .feedback .error-actions button{min-height:60px;padding:10px 16px;font-size:22px;border-radius:10px}
 </style>`);
+replaceControlAnchor('</style>',fs.readFileSync(path.join(__dirname,'classroom-students.css'),'utf8')+'\n</style>');
+replaceControlAnchor('const labels=',fs.readFileSync(path.join(__dirname,'game-history.js'),'utf8')+'\nconst labels=');
+const inputGuard=fs.readFileSync(path.join(__dirname,'classroom-input-guard.js'),'utf8');
+replaceControlAnchor('function generatedPreview(html,token){',inputGuard+'\nfunction generatedPreview(html,token){html=html.replace(/<head(?:\\s[^>]*)?>/i,tag=>tag+\"<script>(\"+classroomGameInputGuard.toString()+\")();<\\/script>\");');
 const expandJs=fs.readFileSync(path.join(__dirname,'classroom-expand.js'),'utf8');
 const expandCss=fs.readFileSync(path.join(__dirname,'classroom-expand.css'),'utf8');
 replaceControlAnchor('const labels=',expandJs+'\n'+fs.readFileSync(path.join(__dirname,'classroom-game-controls.js'),'utf8')+'\nconst labels=');
@@ -109,13 +116,23 @@ if(fs.existsSync(webFont)){
   const unused=path.join(output,'lesson-font.ttf');if(fs.existsSync(unused))fs.unlinkSync(unused);
 }else{fs.writeFileSync(path.join(output,'lesson-font.ttf'),Buffer.from(font[1],'base64'));source=source.replace(font[0],'src:url(/lesson-font.ttf)')}
 for(const name of ['cover','practice','chromeDino']){
+  const optimized={cover:'cover-art.webp',practice:'practice-example.webp'}[name];
+  if(optimized&&fs.existsSync(path.join(__dirname,'assets',optimized))){const file='lesson-'+name+'.webp';fs.copyFileSync(path.join(__dirname,'assets',optimized),path.join(output,file));deck.assets[name]='/'+file;continue}
   const image=/^data:image\/(\w+);base64,([\s\S]+)$/.exec(deck.assets[name]);if(!image)throw Error('내장 이미지를 찾지 못했습니다: '+name);
   const file='lesson-'+name+'.'+image[1];fs.writeFileSync(path.join(output,file),Buffer.from(image[2],'base64'));deck.assets[name]='/'+file;
 }
 source=source.replace(dataTag,()=>'<script id="deck-data" type="application/json">'+JSON.stringify(deck).replace(/</g,'\\u003c')+'</script>');
+// Adopt browser-local legacy work before the classic lesson runtime reads it.
+const runtimeStart=source.indexOf("<script>\n'use strict';");
+if(runtimeStart<0)throw Error('Lesson runtime anchor missing');
+source=source.slice(0,runtimeStart)+source.slice(runtimeStart).replace('<script>','<script id="classroom-lesson-runtime" type="text/plain">');
+source=source.replace('</body>',()=>'<script>'+fs.readFileSync(path.join(__dirname,'classroom-storage-migration.js'),'utf8')+'\n'+
+  "migrateNumberedLessonStorage().catch(()=>{}).then(()=>{const script=document.createElement('script');script.textContent=document.getElementById('classroom-lesson-runtime').textContent;document.body.append(script)});"+'<'+ '/script></body>');
 fs.writeFileSync(path.join(output,'lesson.html'),source);
-const assets={'index.html':'lounge-portal.html','lounge-portal.css':'lounge-portal.css','lounge-portal.js':'lounge-portal.js','board.html':'classroom-board.html','board.js':'classroom-board.js'};
+const assets={'index.html':'lounge-portal.html','lounge-portal.css':'lounge-portal.css','lounge-portal.js':'lounge-portal.js','classroom-students-client.js':'classroom-students-client.js','board.html':'classroom-board.html','board.js':'classroom-board.js'};
 for(const [name,file] of Object.entries(assets))fs.copyFileSync(path.join(__dirname,file),path.join(output,name));
+fs.writeFileSync(path.join(output,'board.js'),inputGuard+'\n'+fs.readFileSync(path.join(output,'board.js'),'utf8'));
+fs.appendFileSync(path.join(output,'lounge-portal.css'),'\n'+fs.readFileSync(path.join(__dirname,'classroom-students.css'),'utf8'));
 const boardPath=path.join(output,'board.html');
 let board=fs.readFileSync(boardPath,'utf8');
 board=board.replace('</style>',expandCss+'\n</style>').replace('<script src="/board.js" defer></script>','<script>'+expandJs+'</script><script src="/board.js" defer></script>');

@@ -7,12 +7,12 @@ function quizState(slide){
   try{
     const saved=JSON.parse(quizStorage().getItem('sherpa-quiz-'+slide.id));
     if(saved?.version===1&&Number.isInteger(saved.answered)&&saved.answered>=0&&saved.answered<=slide.questions.length&&Number.isInteger(saved.position)&&saved.position>=0&&saved.position<slide.questions.length&&saved.position<=saved.answered){
-      state={...state,position:saved.position,answered:saved.answered,mode:saved.answered===slide.questions.length&&['review','prompt','game'].includes(saved.mode)?saved.mode:'quiz',sentences:slide.questions.map((q,i)=>typeof saved.sentences?.[i]==='string'?saved.sentences[i].slice(0,1000):q.sentence),prompt:typeof saved.prompt==='string'?saved.prompt.slice(0,16000):'',gameHtml:typeof saved.gameHtml==='string'?saved.gameHtml.slice(0,1500000):'',gameSession:typeof saved.gameSession==='string'?saved.gameSession:''};
+      state={...state,position:saved.position,answered:saved.answered,mode:saved.answered===slide.questions.length&&['review','prompt','game'].includes(saved.mode)?saved.mode:'quiz',sentences:slide.questions.map((q,i)=>typeof saved.sentences?.[i]==='string'?saved.sentences[i].slice(0,1000):q.sentence),prompt:typeof saved.prompt==='string'?saved.prompt.slice(0,16000):'',gameHtml:typeof saved.gameHtml==='string'?saved.gameHtml.slice(0,1500000):'',previousGameHtml:typeof saved.previousGameHtml==='string'?saved.previousGameHtml.slice(0,1500000):'',gameSession:typeof saved.gameSession==='string'?saved.gameSession:''};
     }
   }catch{}
-  quizStates.set(slide.id,state);return state;
+  quizStates.set(slide.id,state);if(state.gameHtml&&typeof recordGameVersion==='function')recordGameVersion(state.gameHtml);return state;
 }
-function saveQuiz(slide,state){try{quizStorage().setItem('sherpa-quiz-'+slide.id,JSON.stringify(state))}catch{}}
+function saveQuiz(slide,state){try{quizStorage().setItem('sherpa-quiz-'+slide.id,JSON.stringify(state))}catch{}if(typeof recordGameVersion==='function')recordGameVersion(state.gameHtml)}
 function quizButton(text,action,primary=false){const button=document.createElement('button');button.type='button';button.textContent=text;if(primary)button.className='quiz-primary';button.onclick=action;return button}
 function makeGamePrompt(questions,sentences,converted=new Map()){
   const rules=questions.map((question,i)=>{const text=sentences[i].trim();return (i+1)+'. '+(converted.get(String(i))||(text===question.sentence?question.request:text))});
@@ -35,13 +35,13 @@ function buildQuizActivity(slide,print=false){
   host.dispose=()=>{promptDialog?.close(false);promptDialog=null;if(gameJob.onChange===syncGeneration)gameJob.onChange=null};
   function showResult(){
     if(!state.gameHtml)return;if(!promptDialog)showPrompt(true);if(!promptDialog)return;
-    promptDialog.showGame({html:state.gameHtml,title:'내가 만든 공룡 게임',onEdit:()=>{state.mode='prompt';saveQuiz(slide,state)},onNext:()=>{const next=deck.slides.findIndex(item=>item.type==='feedback');if(next>=0&&!canVisitPage(next)){showClassroomBrake();return false}state.mode='game';saveQuiz(slide,state);promptDialog.close(false);promptDialog=null;if(next>=0)go(next)}});
+    promptDialog.showGame({html:state.gameHtml,title:'내가 만든 공룡 게임',onHistory:typeof openSavedGameHistory==='function'?()=>openSavedGameHistory(html=>{state.previousGameHtml=state.gameHtml;state.gameHtml=html;state.gameSession=Date.now().toString(36);gameJob.html=html;saveQuiz(slide,state);promptDialog.close(false);promptDialog=null;showResult()}):null,onRestore:state.previousGameHtml?()=>{const previous=state.previousGameHtml;state.previousGameHtml=state.gameHtml;state.gameHtml=previous;state.gameSession=Date.now().toString(36);gameJob.html=previous;saveQuiz(slide,state);promptDialog.close(false);promptDialog=null;showResult()}:null,onEdit:()=>{state.mode='prompt';saveQuiz(slide,state)},onNext:()=>{const next=deck.slides.findIndex(item=>item.type==='feedback');if(next>=0&&!canVisitPage(next)){showClassroomBrake();return false}state.mode='game';saveQuiz(slide,state);promptDialog.close(false);promptDialog=null;if(next>=0)go(next)}});
   }
   function syncGeneration(){
     if(!host.isConnected)return;
     if(!promptDialog){if(state.mode==='game')redraw();return}
     if(gameJob.phase==='ready'&&state.mode==='game')showResult();
-    else{promptDialog.showPrompt();promptDialog.update({value:state.prompt,busy:gameJob.phase==='loading',message:gameJob.phase==='loading'||['error','stopped'].includes(gameJob.phase)?gameJob.message:''})}
+    else{promptDialog.showPrompt();promptDialog.update({value:state.prompt,busy:gameJob.phase==='loading',message:gameJob.phase==='loading'||['error','stopped'].includes(gameJob.phase)?gameJob.message:''});if(gameJob.phase==='error'&&typeof attachClassroomErrorReport==='function')attachClassroomErrorReport(promptDialog.status,'generate')}
   }
   gameJob.onChange=syncGeneration;
   function showPrompt(forResult=false){
