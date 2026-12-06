@@ -148,4 +148,6 @@ board=board.replace('</style>',surveyStyles+'</style>').replace(/\n/g,'\r\n');
 fs.writeFileSync(boardPath,board);
 fs.appendFileSync(path.join(output,'board.js'),"\n$('viewer').querySelector('.viewer-actions').prepend(classroomExpandButton($('viewer')));\n");
 for(const file of ['board.html','board.js']){const p=path.join(output,file);fs.writeFileSync(p,fs.readFileSync(p,'utf8').replaceAll('게임 화면을 클릭한 뒤 조작해 보세요.','게임 화면을 클릭하거나 터치해서 조작해 보세요.'));}
+// 정적 파일 보관 설정: 글꼴은 길게, 그림·QR 라이브러리는 하루. HTML/JS/CSS와 /api/는 건드리지 않는다.
+fs.writeFileSync(path.join(output,'_headers'),['/lesson-font.woff2','  Cache-Control: public, max-age=31536000, immutable','/lesson-*.webp','  Cache-Control: public, max-age=86400','/lesson-*.png','  Cache-Control: public, max-age=86400','/lesson-*.gif','  Cache-Control: public, max-age=86400','/vendor/qrcode-generator/*','  Cache-Control: public, max-age=86400',''].join('\n'));
 console.log(JSON.stringify({classroomAssets:output,slides:deck.slides.length,lessonHtmlBytes:Buffer.byteLength(source),files:fs.readdirSync(output)}));

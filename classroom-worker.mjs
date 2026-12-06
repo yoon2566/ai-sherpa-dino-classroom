@@ -2,6 +2,7 @@ import {handleClassroom,teacherSessionExpiry} from './classroom-cloud.mjs';
 import {handleClassroomBoard,handleClassroomWorkManagement,handleAllWorkManagement} from './classroom-board-api.mjs';
 import {canonicalClassroomRequest,withClassroomAliasStorage} from './classroom-code-aliases.mjs';
 import {handleGame} from './ai-gateway.mjs';
+import {openRouterFetch} from './openrouter-backup.mjs';
 import {TABLET_RULES} from './classroom-tablet-policy.mjs';
 import {handlePrompt} from './prompt-gateway.mjs';
 import {slides} from './classroom-deck.mjs';
@@ -44,8 +45,10 @@ export default {async fetch(request,env){
     if(path==='/api/game'||path==='/api/prompt'){
       if(request.method!=='POST')return json({error:'허용되지 않은 요청입니다.'},405);
       if(request.headers.get('Origin')!==url.origin||request.headers.get('Sec-Fetch-Site')==='cross-site')return json({error:'수업 화면에서 실행해 주세요.'},403);
+      const room=url.searchParams.get('room');
+      if(url.searchParams.getAll('room').length!==1||!/^[0-9]{6}$/.test(room||'')||!await env.CLASSROOM_DB.prepare('SELECT code FROM classrooms WHERE code=?1 AND deleted_at IS NULL').bind(room).first())return json({error:'선생님이 알려 준 수업 코드로 들어와야 해요.'},403);
       if(!env.SHERPA_OPENROUTER_KEY||!env.GAME_RATE_LIMIT)return json({error:'AI 연결을 확인해 주세요.'},503);
-      return await (path==='/api/prompt'?handlePrompt:handleGame)(request,{apiKey:env.SHERPA_OPENROUTER_KEY,systemInstructions:TABLET_RULES,checkRate:async()=>{
+      return await (path==='/api/prompt'?handlePrompt:handleGame)(request,{apiKey:env.SHERPA_OPENROUTER_KEY,fetchImpl:openRouterFetch(env),systemInstructions:TABLET_RULES,checkRate:async()=>{
         const response=await env.GAME_RATE_LIMIT.get(env.GAME_RATE_LIMIT.idFromName('shared')).fetch('https://internal/limit');
         if(!response.ok)return response;await response.body?.cancel();return null;
       }});

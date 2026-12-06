@@ -18,7 +18,8 @@ async function receiveGameHtml(payload,signal,onProgress=()=>{}){
 }
 async function receiveGameHtmlStream(payload,signal,onProgress=()=>{}){
     let raw='',finish='',done=false,lastNotify=0,usage=null;
-    let response;try{response=await fetch('/api/game',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal})}catch(error){
+    const room=typeof location==='undefined'?'':new URLSearchParams(location.search).get('room')||'';
+    let response;try{response=await fetch('/api/game?room='+encodeURIComponent(room),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal})}catch(error){
       if(signal?.aborted)throw error;
       if(typeof location!=='undefined'&&location.protocol==='file:')throw Error('AI 생성·수정은 수업 서버에서 사용할 수 있어요. http://127.0.0.1:8876/ 주소로 열어 주세요.');
       throw Error('수업 서버와 연결이 끊겼어요. 서버가 실행 중인지 확인한 뒤 다시 시도해 주세요. 기존 게임은 그대로 유지됩니다.');

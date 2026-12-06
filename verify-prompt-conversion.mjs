@@ -29,7 +29,7 @@ const eleven=Array.from({length:11},(_,i)=>({id:String(i),text:'게임이 시작
 const elevenResponse=await handlePrompt(request({mode:'errors',items:eleven}),{...options,fetchImpl:async()=>upstream(eleven.map(item=>({id:item.id,request:'게임이 시작되지 않는 문제를 해결해 줘.'})))});
 assert.equal(elevenResponse.status,200);assert.equal((await elevenResponse.json()).items.length,11);
 assert.equal((await handlePrompt(request({mode:'errors',items:[...eleven,{id:'11',text:'추가',context:'추가'}]}),options)).status,400);
-const scope=vm.createContext({Map,Date,JSON,AbortController,Response,setTimeout,clearTimeout,localStorage:{getItem(){},setItem(){}},fetch:async(url,options)=>{assert.equal(url,'/api/prompt');assert.deepEqual(JSON.parse(options.body),{items,mode:'rules'});return Response.json({items:converted})}});
+const scope=vm.createContext({URLSearchParams,location:{search:'?room=123456'},Map,Date,JSON,AbortController,Response,setTimeout,clearTimeout,localStorage:{getItem(){},setItem(){}},fetch:async(url,options)=>{assert.equal(url,'/api/prompt?room=123456');assert.deepEqual(JSON.parse(options.body),{items,mode:'rules'});return Response.json({items:converted})}});
 vm.runInContext(fs.readFileSync('prompt-conversion.js','utf8')+'\n'+fs.readFileSync('quiz-activity.js','utf8')+'\n'+fs.readFileSync('error-activity.js','utf8'),scope);
 scope.items=items;assert.deepEqual(JSON.parse(JSON.stringify(await vm.runInContext("receivePromptRequests(items,'rules')",scope))),converted);
 scope.questions=questions;scope.sentences=questions.map(q=>q.sentence);scope.calls=0;

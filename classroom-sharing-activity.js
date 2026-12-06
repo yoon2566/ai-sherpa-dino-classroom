@@ -18,21 +18,21 @@ function buildSharingActivity(slide,print=false){
   function refresh(){const saved=client.current();share.textContent=saved?'수정 내용 업데이트':'게시판에 저장하기';share.disabled=!client.enabled||!game?.gameHtml;board.href=classroomBoardUrl('/board',saved?.id);if(!client.enabled)status.textContent='수업 코드로 입장한 뒤 작품을 게시해 주세요.';else if(!game?.gameHtml)status.textContent=saved?'이 브라우저에 이전 게임이 남아 있지 않아 업데이트를 멈췄어요. 처음 게시한 화면을 확인하거나 선생님께 알려 주세요.':'6쪽에서 게임을 만들면 공유할 수 있어요.';else if(client.notice&&!saved)status.textContent=client.notice;else if(saved)status.textContent='다시 저장하면 “'+saved.title+'” 게시물에 수정 내용이 반영돼요.'}
   const style=document.createElement('style');style.textContent='.sharing-actions [hidden]{display:none!important}';root.append(style);
   const unsubscribe=client.subscribe(refresh);refresh();
-  let dialog=null,controller=null;
-  function closeShare(){if(!dialog)return;dialog.close();dialog.remove();dialog=null;share.focus({preventScroll:true})}
+  let dialog=null,controller=null,unfit=null;
+  function closeShare(){if(!dialog)return;unfit?.();unfit=null;dialog.close();dialog.remove();dialog=null;share.focus({preventScroll:true})}
   function openShare(){
     if(dialog||!client.enabled||!game?.gameHtml)return;
     const html=game.gameHtml,saved=client.current();let target=saved;
     dialog=document.createElement('dialog');dialog.className='sharing-dialog';dialog.setAttribute('aria-labelledby','sharing-dialog-title');
     const heading=document.createElement('h2');heading.id='sharing-dialog-title';
     const hint=node('sharing-dialog-hint'),form=document.createElement('form'),titleLabel=document.createElement('label');
-    titleLabel.textContent='작품 제목';const title=document.createElement('input');title.name='title';title.required=true;title.maxLength=80;title.placeholder='예: 점프하는 고양이';
+    titleLabel.textContent='작품 제목';const title=document.createElement('input');title.name='title';title.autocomplete='off';title.required=true;title.maxLength=80;title.placeholder='예: 점프하는 고양이';
     try{title.value=saved?saved.title:(new DOMParser().parseFromString(html,'text/html').title||'내가 만든 공룡 게임').trim().slice(0,80)}catch{title.value=saved?saved.title:'내가 만든 공룡 게임'}
     titleLabel.append(title);
     const message=node('sharing-dialog-message');message.setAttribute('role','status');message.setAttribute('aria-live','polite');
     const buttons=node('sharing-dialog-actions'),cancel=quizButton('취소',()=>{if(!controller)closeShare()}),submit=document.createElement('button');submit.type='submit';submit.className='quiz-primary';buttons.append(cancel,submit);
     function renderMode(){const updating=Boolean(client.current());heading.textContent=updating?'내 게임 업데이트하기':'내 게임 게시하기';hint.textContent=updating?'처음 올린 게시물의 제목과 게임이 지금 내용으로 바뀌어요. 새 글은 추가되지 않아요.':'처음 한 번 게시한 뒤에는 같은 게시물만 업데이트할 수 있어요. 제목에 실명 대신 별명을 적어 주세요.';submit.textContent=updating?'수정 내용 업데이트':'게시판에 저장하기'}
-    renderMode();message.textContent=client.notice;form.append(titleLabel,message,buttons);dialog.append(heading,hint,form);document.body.append(dialog);
+    renderMode();message.textContent=client.notice;form.append(titleLabel,node('sharing-dialog-privacy','이름·전화번호 같은 내 정보는 쓰지 마세요.'),message,buttons);dialog.append(heading,hint,form);document.body.append(dialog);
     dialog.addEventListener('cancel',event=>{event.preventDefault();if(!controller)closeShare()});
     form.addEventListener('submit',async event=>{
       event.preventDefault();if(controller||!form.reportValidity())return;if(!title.value.trim()){message.textContent='작품 제목을 적어 주세요.';return}
@@ -47,7 +47,7 @@ function buildSharingActivity(slide,print=false){
       catch(error){if(dialog){if(error.retryAsUpdate)target=client.current();message.textContent=error.name==='AbortError'?'연결이 지연되고 있어요. 다시 누르면 중복 없이 저장 결과를 확인해요.':error.message;title.disabled=cancel.disabled=submit.disabled=false;renderMode();if(typeof attachClassroomErrorReport==='function')attachClassroomErrorReport(message,'publish')}}
       finally{clearTimeout(timeout);controller=null}
     });
-    dialog.showModal();title.focus();
+    const touch=isCoarsePointer();if(touch)cancel.autofocus=true;dialog.showModal();unfit=fitDialogToViewport(dialog);if(touch){if(document.activeElement===title)cancel.focus({preventScroll:true})}else title.focus();
   }
   root.dispose=()=>{unsubscribe();controller?.abort();controller=null;closeShare()};return root;
 }

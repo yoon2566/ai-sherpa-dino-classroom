@@ -300,6 +300,22 @@ async function loadPage(target){
     $('status').textContent=error.name==='TimeoutError'?'연결이 지연되고 있어요. 다시 시도해 주세요.':error.message;
   }finally{busy=false;updateControls();$('works').setAttribute('aria-busy','false');$('works').inert=false}
 }
+// 터치 기기에서는 입력칸 자동 포커스를 피하고, 화면 자판이 올라오면 대화상자를 보이는 영역 안에 맞춘다.
+function isCoarsePointer(){try{return Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)}catch{return false}}
+let unfitManage=null;
+function fitManageToViewport(){
+  unfitManage?.();const dialog=$('manage-dialog'),vv=window.visualViewport;if(!vv)return;
+  const clear=()=>{dialog.style.removeProperty('max-height');dialog.style.removeProperty('margin-top');dialog.style.removeProperty('margin-bottom');dialog.removeAttribute('data-kb-fit')};
+  const update=()=>{
+    if(vv.scale<=1.01&&vv.height<window.innerHeight-80){
+      // 자판이 올라온 동안: 보이는 높이에 창을 맞추고, data-kb-fit 표시로 여백·설명을 줄인다(CSS). 누른 입력칸이 버튼 줄에 가리지 않게 올린다.
+      dialog.style.maxHeight=Math.max(160,Math.floor(vv.height-16))+'px';dialog.style.marginTop=Math.floor(vv.offsetTop+8)+'px';dialog.style.marginBottom='auto';dialog.setAttribute('data-kb-fit','');
+      const active=document.activeElement;if(active?.tagName==='INPUT'&&dialog.contains(active))requestAnimationFrame(()=>{if(active.isConnected)active.scrollIntoView({block:'nearest'})});
+    }else clear();
+  };
+  vv.addEventListener('resize',update);vv.addEventListener('scroll',update);update();
+  unfitManage=()=>{vv.removeEventListener('resize',update);vv.removeEventListener('scroll',update);clear();unfitManage=null};
+}
 function openManage(work,action,source){
   manageTarget={...work};manageAction=action;returnFocus=source;
   const removing=action==='delete';$('manage-heading').textContent=removing?'게시물을 삭제할까요?':'게시물 정보 수정';
@@ -307,9 +323,9 @@ function openManage(work,action,source){
   $('manage-author-label').hidden=removing;$('manage-author').required=!removing;$('manage-author').value=work.author||'익명';
   $('manage-description').textContent=removing?'「'+work.title+'」 게시물이 게시판에서 사라져요. 학생이 내려받은 게임 파일은 그대로 남아요.':'게시판에 보이는 제목과 작성자 이름을 바꿔요.';
   $('manage-error').textContent='';$('manage-submit').textContent=removing?'삭제하기':'저장';$('manage-submit').classList.toggle('manage-delete',removing);
-  $('manage-dialog').showModal();(removing?$('manage-cancel'):$('manage-title')).focus();
+  const touch=isCoarsePointer();if(touch)$('manage-cancel').autofocus=true;$('manage-dialog').showModal();fitManageToViewport();(removing||touch?$('manage-cancel'):$('manage-title')).focus();
 }
-function closeManage(){if(manageBusy)return;$('manage-dialog').close();manageTarget=null;if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true})}
+function closeManage(){if(manageBusy)return;unfitManage?.();$('manage-dialog').close();manageTarget=null;if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true})}
 $('manage-cancel').onclick=closeManage;
 $('manage-dialog').addEventListener('cancel',event=>{event.preventDefault();closeManage()});
 $('manage-form').addEventListener('submit',async event=>{
@@ -319,7 +335,7 @@ $('manage-form').addEventListener('submit',async event=>{
   try{
     await getJson('/api/classroom/works/'+manageTarget.id,{method:manageAction==='delete'?'DELETE':'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedRevision:manageTarget.revision,expectedTitle:manageTarget.title,expectedAuthor:manageTarget.author,...(manageAction==='rename'?{title,author:$('manage-author').value.trim()}:{})})});
     const message=manageAction==='delete'?'게시물을 삭제했어요.':'게시물 정보를 수정했어요.';
-    $('manage-dialog').close();manageTarget=null;page=0;cursors.splice(1);await loadPage(0);$('status').textContent=message;
+    unfitManage?.();$('manage-dialog').close();manageTarget=null;page=0;cursors.splice(1);await loadPage(0);$('status').textContent=message;
   }catch(error){
     if(error.status===409&&error.data?.item){manageTarget={...error.data.item};$('manage-error').textContent='다른 곳에서 작품이 변경됐어요. 최신 제목은 「'+manageTarget.title+'」입니다. 확인한 뒤 다시 눌러 주세요.'}
     else $('manage-error').textContent=error.message;
